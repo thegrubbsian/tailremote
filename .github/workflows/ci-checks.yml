@@ -297,6 +297,8 @@ jobs:
           ./macos/build.sh --release
           app=macos/.build/TailRemote.app
           version=$("$app/Contents/MacOS/TailRemote" --version)
+          ln -s "$PWD/$app/Contents/MacOS/TailRemote" "$RUNNER_TEMP/tailremote"
+          [[ "$version" == *+custom.* && "$("$RUNNER_TEMP/tailremote" --version)" == "$version" ]]
           name="TailRemote-${version}-$(uname -m)"
           ditto -c -k --norsrc --noextattr --keepParent "$app" "$RUNNER_TEMP/$name.zip"
           echo "name=$name" >> "$GITHUB_OUTPUT"

@@ -33,9 +33,10 @@ enum TailRemoteCLI {
         let code: Int32
         switch cmd {
         case "--version":
-            let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
-            let build = Bundle.main.object(forInfoDictionaryKey: "TailRemoteBuild") as? String
-            print(version + (build.map { "+" + $0 } ?? ""))
+            // Bundle.main may describe the CLI symlink's directory, not the app.
+            let app = InstalledAppBundle.resolve(executableURL: InstalledAppBundle.currentProcessExecutableURL())
+            let build = app.flatMap { Bundle(url: $0.bundleURL)?.object(forInfoDictionaryKey: "TailRemoteBuild") as? String }
+            print((app?.version ?? "dev") + (build.map { "+" + $0 } ?? ""))
             code = 0
         case "help", "--help", "-h":
             printHelp()
