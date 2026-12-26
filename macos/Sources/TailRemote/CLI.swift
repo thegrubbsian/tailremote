@@ -73,7 +73,7 @@ enum TailRemoteCLI {
           tailremote                         Open the TailRemote desktop window
           tailremote start [--headless]      Launch host in background and wait until ready
           tailremote stop                    Stop the running TailRemote host
-          tailremote status                  Show host status, URL, displays, and online peers
+          tailremote status                  Show host status, Remote Unlock, URL, displays, and online peers
           tailremote url                     Print this device's HTTPS remote desktop URL
           tailremote update                  Check for updates and install if available
           tailremote display add --width W --height H [--hidpi]
@@ -149,7 +149,7 @@ enum TailRemoteCLI {
 
     @inline(never)
     private static func runStatus() -> Int32 {
-        guard let status = fetchStatus() else {
+        guard let status = fetchStatus(checkRemoteUnlock: true) else {
             fputs("Status:   Not running\n", stderr)
             emitPeers(stream: stderr)
             fputs("\nAction required:\n  - TailRemote is not running. Run `tailremote start`.\n", stderr)
@@ -497,6 +497,9 @@ enum TailRemoteCLI {
         let codecList = strsVal(status, "codecs").joined(separator: ",")
         outKV("Host:     ", "macOS " + osStr + " (" + arch + "), codecs=" + (codecList.isEmpty ? "none" : codecList))
         puts(ready ? "Status:   Ready" : "Status:   Action required")
+        if let unlock = rawStr(status, "remoteUnlock") {
+            outKV("Remote Unlock: ", unlock)
+        }
         outKV("URL:      ", url ?? "(unavailable)")
         if directEnabled {
             printSection("Direct:   enabled (port " + String(directPort) + ")", directURLs)
@@ -676,8 +679,9 @@ enum TailRemoteCLI {
     }
 
     @inline(never)
-    private static func fetchStatus() -> NSDictionary? {
-        guard case .response(let code, let data) = localRequest(method: "GET", path: "/api/status", body: nil),
+    private static func fetchStatus(checkRemoteUnlock: Bool = false) -> NSDictionary? {
+        let path = checkRemoteUnlock ? "/api/status?remoteUnlock=1" : "/api/status"
+        guard case .response(let code, let data) = localRequest(method: "GET", path: path, body: nil),
               code == 200 else { return nil }
         return parseJSON(data)
     }

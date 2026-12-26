@@ -81,12 +81,13 @@ final class DirectSameDeviceTests: XCTestCase {
             let statusResp = await host.handle(HostRequest(
                 method: "GET", path: "/api/status", body: Data(),
                 local: false, direct: true, directToken: token,
-                clientIP: ip, hostHeader: "example.test:7444"
+                clientIP: ip, hostHeader: "example.test:7444", query: ["remoteUnlock": "1"]
             ))
             XCTAssertEqual(statusResp.status, 200)
             let statusJSON = try parseJSON(statusResp.body)
             XCTAssertEqual(statusJSON["sameDevice"] as? Bool, false, "Direct sameDevice must be false for \(ip)")
             XCTAssertEqual(statusJSON["localSettings"] as? Bool, false)
+            XCTAssertNil(statusJSON["remoteUnlock"])
             let directObj = try XCTUnwrap(statusJSON["direct"] as? [String: Any])
             XCTAssertNil(directObj["token"])
 
@@ -117,6 +118,14 @@ final class DirectSameDeviceTests: XCTestCase {
         let localStatusJSON = try parseJSON(localStatus.body)
         XCTAssertEqual(localStatusJSON["sameDevice"] as? Bool, true)
         XCTAssertEqual(localStatusJSON["localSettings"] as? Bool, true)
+        XCTAssertNil(localStatusJSON["remoteUnlock"])
+
+        let diagnostic = await host.handle(HostRequest(
+            method: "GET", path: "/api/status", body: Data(),
+            local: true, direct: false, directToken: nil,
+            clientIP: "127.0.0.1", hostHeader: "127.0.0.1:17581", query: ["remoteUnlock": "1"]
+        ))
+        XCTAssertNotNil(try parseJSON(diagnostic.body)["remoteUnlock"] as? String)
 
         let localOffer = await host.handle(HostRequest(
             method: "POST", path: "/api/offer", body: Data("{}".utf8),
@@ -129,9 +138,10 @@ final class DirectSameDeviceTests: XCTestCase {
         let tsSelf = await host.handle(HostRequest(
             method: "GET", path: "/api/status", body: Data(),
             local: false, direct: false, directToken: nil,
-            clientIP: "100.64.0.10", hostHeader: "mac.ts.net:7443"
+            clientIP: "100.64.0.10", hostHeader: "mac.ts.net:7443", query: ["remoteUnlock": "1"]
         ))
         XCTAssertEqual(try parseJSON(tsSelf.body)["sameDevice"] as? Bool, true)
+        XCTAssertNil(try parseJSON(tsSelf.body)["remoteUnlock"])
 
         let tsSelfOffer = await host.handle(HostRequest(
             method: "POST", path: "/api/offer", body: Data("{}".utf8),

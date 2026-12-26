@@ -339,6 +339,45 @@ final class PrivilegedInputDaemonTests: XCTestCase {
         return nil
     }
 
+    func testRemoteUnlockRequiresAnAuthorizedReplyWithoutSendingInput() throws {
+        let path = "/tmp/tr-probe-\(UUID()).sock"
+        let server = bindUnixServer(at: path)
+        guard server >= 0 else { return XCTFail("Failed to bind test socket") }
+        defer { Darwin.close(server); unlink(path) }
+
+        for authorized in [true, false] {
+            let closed = expectation(description: "probe closed")
+            DispatchQueue.global().async {
+                defer { closed.fulfill() }
+                let fd = Darwin.accept(server, nil, nil)
+                guard fd >= 0 else { return XCTFail("Failed to accept probe") }
+                PrivilegedInputDaemon.processClientStream(
+                    fd: fd, peerUID: 501, isAuthorized: { _ in authorized },
+                    onRelease: { _ in XCTFail("Probe released input") },
+                    onDispatch: { _, _, _ in XCTFail("Probe dispatched input") },
+                    onReleaseAll: {}
+                )
+            }
+            let status = PrivilegedDaemonService.health(registration: .enabled, socketPath: path)
+            XCTAssertEqual(status, authorized ? "Ready" : "Enabled but helper not responding")
+            wait(for: [closed], timeout: 2)
+        }
+    }
+
+    func testRemoteUnlockReportsRegistrationAndUnresponsiveSocketSeparately() {
+        let path = "/tmp/tr-probe-\(UUID()).sock"
+        XCTAssertEqual(PrivilegedDaemonService.health(registration: .notRegistered, socketPath: path), "Disabled")
+        XCTAssertTrue(PrivilegedDaemonService.health(registration: .requiresApproval, socketPath: path).contains("approval"))
+        XCTAssertEqual(PrivilegedDaemonService.health(registration: .notFound, socketPath: path), "Helper not found")
+        XCTAssertEqual(PrivilegedDaemonService.health(registration: .enabled, socketPath: path), "Enabled but helper not responding")
+
+        // A listening socket whose daemon is hung must not count as operational.
+        let server = bindUnixServer(at: path)
+        guard server >= 0 else { return XCTFail("Failed to bind test socket") }
+        defer { Darwin.close(server); unlink(path) }
+        XCTAssertEqual(PrivilegedDaemonService.health(registration: .enabled, socketPath: path), "Enabled but helper not responding")
+    }
+
     func testPrivilegedInputClientReconnectsAfterDaemonRespawn() throws {
         let sockPath = "/tmp/tr-daemon-\(UInt32.random(in: 10000...99999)).sock"
         defer { unlink(sockPath) }

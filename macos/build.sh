@@ -98,19 +98,31 @@ swift build -c "$configuration" --arch "$arch" --product TailRemote "${build_fla
 products=$(swift build -c "$configuration" --arch "$arch" --show-bin-path)
 app="$PWD/.build/TailRemote.app"
 
-rm -rf "$app/Contents/Frameworks"
-mkdir -p "$app/Contents/"{MacOS,Resources,Library/LaunchDaemons}
+# The same staging bundle is reused when switching between local and official builds.
+daemons="$app/Contents/Library/LaunchDaemons"
+rm -rf "$app/Contents/Frameworks" "$daemons"
+mkdir -p "$app/Contents/"{MacOS,Resources} "$daemons"
 cp Packaging/Info.plist "$app/Contents/Info.plist"
+daemon_template=Packaging/com.reddawn.tailremote.daemon.plist
 if [[ "$packaged_version" == 0 ]]; then
+    # Never reuse the launch constraint macOS approved for the official signer.
+    daemon_label=com.reddawn.tailremote.custom.daemon
+    daemon_plist="$daemons/$daemon_label.plist"
+    cp "$daemon_template" "$daemon_plist"
+    /usr/libexec/PlistBuddy \
+        -c "Set :Label $daemon_label" \
+        -c "Add :ProgramArguments:2 string $daemon_label" "$daemon_plist"
     # Keep Apple's version fields numeric for Finder and update comparisons.
     /usr/libexec/PlistBuddy \
         -c "Set :CFBundleShortVersionString $version" \
         -c "Set :CFBundleVersion $version" \
+        -c "Add :TailRemoteDaemonLabel string $daemon_label" \
         -c "Add :TailRemoteBuild string $build" "$app/Contents/Info.plist"
+else
+    cp "$daemon_template" "$daemons/"
 fi
 rm -f "$app/Contents/Resources/Assets.car"
 cp Packaging/TailRemote.icns "$app/Contents/Resources/"
-cp Packaging/com.reddawn.tailremote.daemon.plist "$app/Contents/Library/LaunchDaemons/"
 cp "$products/TailRemote" "$app/Contents/MacOS/"
 rsync -a --delete ../web/ "$app/Contents/Resources/Web/"
 

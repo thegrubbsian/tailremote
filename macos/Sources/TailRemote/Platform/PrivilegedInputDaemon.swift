@@ -8,12 +8,27 @@ import SystemConfiguration
 /// Manages the embedded SMAppService LaunchDaemon used to inject HID events on the macOS Lock Screen.
 @MainActor
 enum PrivilegedDaemonService {
-    nonisolated static let plistName = "com.reddawn.tailremote.daemon.plist"
-    nonisolated static let socketDirectory = "/var/run/tailremote"
-    nonisolated static let socketPath = "/var/run/tailremote/input.sock"
+    nonisolated static let customLabel = Bundle.main.infoDictionary?["TailRemoteDaemonLabel"] as? String
+    nonisolated static let plistName = (customLabel ?? "com.reddawn.tailremote.daemon") + ".plist"
+    nonisolated static let socketDirectory = customLabel == nil ? "/var/run/tailremote" : "/var/run/tailremote-custom"
+    nonisolated static let socketPath = socketDirectory + "/input.sock"
 
     nonisolated static var service: SMAppService {
         SMAppService.daemon(plistName: plistName)
+    }
+
+    nonisolated static func health(
+        registration: SMAppService.Status,
+        socketPath: String = PrivilegedDaemonService.socketPath
+    ) -> String {
+        switch registration {
+        case .notRegistered: return "Disabled"
+        case .requiresApproval: return "Needs approval in System Settings > General > Login Items & Extensions"
+        case .notFound: return "Helper not found"
+        case .enabled:
+            return PrivilegedInputClient.probe(socketPath: socketPath) ? "Ready" : "Enabled but helper not responding"
+        @unknown default: return "Unknown"
+        }
     }
 
     static func setEnabled(_ enabled: Bool) throws {
@@ -109,9 +124,25 @@ final class PrivilegedInputClient: @unchecked Sendable {
 
     private var MSG_NOSIGNAL_COMPAT: Int32 { 0 }
 
-    private func connectLocked() -> Bool {
+    // Keep diagnostics independent of live sessions. A successful connect alone
+    // doesn't mean the daemon accepted our signature and active console user.
+    static func probe(socketPath: String) -> Bool {
+        let client = PrivilegedInputClient(socketPath: socketPath)
+        guard client.connectLocked(nonBlocking: true) else { return false }
+        defer { client.closeConnectionLocked() }
+        guard client.sendBytesLocked("{\"action\":\"ping\"}\n") else { return false }
+        var event = pollfd(fd: client.fd, events: Int16(POLLIN), revents: 0)
+        var ack: UInt8 = 0
+        return Darwin.poll(&event, 1, 750) == 1 && Darwin.read(client.fd, &ack, 1) == 1 && ack == 1
+    }
+
+    private func connectLocked(nonBlocking: Bool = false) -> Bool {
         let sock = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
         guard sock >= 0 else { return false }
+        if nonBlocking && fcntl(sock, F_SETFL, O_NONBLOCK) == -1 {
+            Darwin.close(sock)
+            return false
+        }
         var nosigpipe: Int32 = 1
         setsockopt(sock, SOL_SOCKET, SO_NOSIGPIPE, &nosigpipe, socklen_t(MemoryLayout<Int32>.size))
         var addr = sockaddr_un()
@@ -332,6 +363,11 @@ enum PrivilegedInputDaemon {
     }
 
     static func run() -> Never {
+        // A stale registration may still point at the replaced app's executable.
+        // Only the new launch job may bind or unlink the custom socket.
+        if let label = PrivilegedDaemonService.customLabel, CommandLine.arguments.last != label {
+            exit(EX_CONFIG)
+        }
         signal(SIGPIPE, SIG_IGN)
         let executablePath = Bundle.main.executablePath ?? CommandLine.arguments.first ?? ""
         let startupIdentity = BinaryIdentity.capture(atPath: executablePath)
@@ -562,6 +598,12 @@ enum PrivilegedInputDaemon {
                 guard !line.isEmpty,
                       let obj = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else {
                     continue
+                }
+                if obj["action"] as? String == "ping" {
+                    var ack: UInt8 = 1
+                    _ = Darwin.send(fd, &ack, 1, MSG_DONTWAIT)
+                    active = false
+                    break
                 }
                 if (obj["action"] as? String) == "release",
                    let sessionKey = obj["session"] as? String, !sessionKey.isEmpty {

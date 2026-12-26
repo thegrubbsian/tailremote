@@ -27,6 +27,8 @@ To replace a system-wide installation instead, run `./macos/install.sh --system`
 
 With GitHub Actions enabled, **CI Checks** builds a versioned macOS ZIP on pushes to `main` that change the Mac host, viewer, shared dependencies or changelog. You can also run the workflow manually. The artifact is ad hoc signed, not notarized. Build locally to reuse your installed signing identity and avoid resetting macOS permissions.
 
+Local builds use a separate **Remote Unlock** helper. After switching from the official release or an older fork build, enable **Remote Unlock** in TailRemote and approve it in **System Settings → General → Login Items & Extensions** if prompted. Run `tailremote status` and look for `Remote Unlock: Ready`. This checks that the helper accepts the host connection without sending keyboard or mouse input. The host can be ready even if Remote Unlock is disabled or not responding.
+
 Settings are persisted in `~/Library/Application Support/TailRemote/settings.json`.
 
 ### Windows

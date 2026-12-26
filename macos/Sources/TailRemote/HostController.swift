@@ -233,7 +233,13 @@ final class HostController {
                 AppUpdater.shared.checkIfStale()
                 let system = await PlatformStatusCache.shared.snapshot()
                 let sessions = await media.sessionSummaries()
-                response = buildStatusPayload(req, sessions: sessions, system: system)
+                var payload = buildStatusPayload(req, sessions: sessions, system: system)
+                if req.local && req.query["remoteUnlock"] == "1" {
+                    payload["remoteUnlock"] = await Task.detached(priority: .utility) {
+                        PrivilegedDaemonService.health(registration: PrivilegedDaemonService.service.status)
+                    }.value
+                }
+                response = payload
             case ("GET", "/api/peers"):
                 guard !req.direct else { throw PlatformError("Tailnet access required.", status: 403) }
                 guard let access, access.online else {
