@@ -227,7 +227,10 @@ tailremote stop                                            # Stop host (Linux: s
 <br />
 
 ```sh
-# macOS (Swift 5.10+ / Xcode Command Line Tools)
+# macOS (Swift 5.10+, Xcode Command Line Tools and CMake)
+./macos/build.sh --release  # Build only; no need to stop the running host.
+
+# Or quit TailRemote and build + install for this user:
 ./macos/install.sh
 open ~/Applications/TailRemote.app
 

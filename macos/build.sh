@@ -4,17 +4,44 @@ cd "$(dirname "$0")"
 
 configuration=${CONFIGURATION:-release}
 ui_test=${TAILREMOTE_UI_TEST:-0}
+packaged_version=0
 for arg in "$@"; do
     case "$arg" in
         --release) configuration=release ;;
         --debug) configuration=debug ;;
         --ui-test) ui_test=1 ;;
+        --packaged-version) packaged_version=1 ;;
         *)
             echo "Unknown argument: $arg" >&2
             exit 2
             ;;
     esac
 done
+
+# Official packaging supplies its own version and Mbed TLS build. Local builds
+# follow the checked-out source, even without release tags or network access.
+if [[ "$packaged_version" == 0 ]]; then
+    version=$(awk '/^## v/ { print substr($2, 2); exit }' ../CHANGELOG.md)
+    if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+        echo "Expected a release heading like '## v1.2.3' in CHANGELOG.md" >&2
+        exit 1
+    fi
+    build=custom
+    if [[ -e ../.git ]]; then
+        revision=$(git rev-parse --short=10 HEAD)
+        build+=".$revision"
+        changes=$(git status --porcelain --untracked-files=normal -- ..)
+        if [[ -n "$changes" ]]; then build+=.dirty; fi
+    fi
+    printf 'Building TailRemote %s+%s (%s)\n' "$version" "$build" "$configuration"
+    if [[ -z "${SDKROOT:-}" ]]; then
+        SDKROOT=$(xcrun --sdk macosx --show-sdk-path)
+        export SDKROOT
+    fi
+    if [[ -z "${TAILRTC_MBEDTLS_PREFIX:-}" ]]; then
+        ../tailrtc/scripts/build_mbedtls_min.sh
+    fi
+fi
 sdk_version=$(xcrun --show-sdk-version)
 arch=${ARCH:-$(uname -m)}
 build_flags=(
@@ -74,6 +101,13 @@ app="$PWD/.build/TailRemote.app"
 rm -rf "$app/Contents/Frameworks"
 mkdir -p "$app/Contents/"{MacOS,Resources,Library/LaunchDaemons}
 cp Packaging/Info.plist "$app/Contents/Info.plist"
+if [[ "$packaged_version" == 0 ]]; then
+    # Keep Apple's version fields numeric for Finder and update comparisons.
+    /usr/libexec/PlistBuddy \
+        -c "Set :CFBundleShortVersionString $version" \
+        -c "Set :CFBundleVersion $version" \
+        -c "Add :TailRemoteBuild string $build" "$app/Contents/Info.plist"
+fi
 rm -f "$app/Contents/Resources/Assets.car"
 cp Packaging/TailRemote.icns "$app/Contents/Resources/"
 cp Packaging/com.reddawn.tailremote.daemon.plist "$app/Contents/Library/LaunchDaemons/"

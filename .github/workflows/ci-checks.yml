@@ -5,6 +5,7 @@ on:
     branches:
       - main
     paths:
+      - 'CHANGELOG.md'
       - 'web/**'
       - 'scripts/minify-web.py'
       - 'scripts/minify_web_assets.py'
@@ -113,7 +114,7 @@ jobs:
               linux/*|tests/linux/*|tests/media/*)
                 linux=true
                 ;;
-              macos/*|tests/macos/*|.github/workflows/release.yml)
+              CHANGELOG.md|macos/*|tests/macos/*|.github/workflows/release.yml)
                 macos=true
                 ;;
             esac
@@ -287,3 +288,22 @@ jobs:
 
       - name: Run macOS release contract tests
         run: python3 -m unittest -v tests/macos/test_release_contract.py
+
+      - name: Build and archive custom macOS app
+        id: custom
+        env:
+          SIGN_IDENTITY: '-'
+        run: |
+          ./macos/build.sh --release
+          app=macos/.build/TailRemote.app
+          version=$("$app/Contents/MacOS/TailRemote" --version)
+          name="TailRemote-${version}-$(uname -m)"
+          ditto -c -k --norsrc --noextattr --keepParent "$app" "$RUNNER_TEMP/$name.zip"
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ${{ steps.custom.outputs.name }}
+          path: ${{ runner.temp }}/${{ steps.custom.outputs.name }}.zip
+          if-no-files-found: error
+          compression-level: 0

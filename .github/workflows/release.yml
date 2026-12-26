@@ -188,7 +188,7 @@ jobs:
       - name: macOS Release GUI smoke & deterministic UI fuzzer
         run: |
           ./tailrtc/scripts/build_mbedtls_min.sh
-          TAILREMOTE_UI_TEST=1 ./macos/build.sh --release
+          TAILREMOTE_UI_TEST=1 ./macos/build.sh --release --packaged-version
           python3 tests/macos/ui_smoke_fuzz.py --app macos/.build/TailRemote.app
 
       - name: Build and package macOS app

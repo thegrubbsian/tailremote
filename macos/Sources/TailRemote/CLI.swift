@@ -33,7 +33,9 @@ enum TailRemoteCLI {
         let code: Int32
         switch cmd {
         case "--version":
-            print(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev")
+            let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
+            let build = Bundle.main.object(forInfoDictionaryKey: "TailRemoteBuild") as? String
+            print(version + (build.map { "+" + $0 } ?? ""))
             code = 0
         case "help", "--help", "-h":
             printHelp()

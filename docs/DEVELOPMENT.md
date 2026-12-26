@@ -7,14 +7,25 @@ This document covers building TailRemote from source, signing/notarizing macOS r
 ## Build from Source
 
 ### macOS
-Requires Xcode Command Line Tools (Swift 5.10+) on Apple Silicon (macOS 13.0+):
+Requires Xcode Command Line Tools (Swift 5.10+) on Apple Silicon (macOS 13.0+) and CMake for the first Mbed TLS build. To build and sign the fork without replacing the running host:
+
+```sh
+./macos/build.sh --release
+macos/.build/TailRemote.app/Contents/MacOS/TailRemote --version
+```
+
+Local builds use the first `## vX.Y.Z` release in `CHANGELOG.md`. `--version` shows the source revision, for example `2.5.0+custom.c542916846`, with `.dirty` for uncommitted changes. Source archives without Git metadata report `2.5.0+custom`. Finder, host status and the updater use the numeric version. A newer official update will replace the fork, so rebuild from source to keep the custom shortcuts.
+
+Quit TailRemote before installing. For a per-user install:
 
 ```sh
 ./macos/install.sh
 open ~/Applications/TailRemote.app
 ```
 
-This builds `TailRemote.app`, installs it to `~/Applications/TailRemote.app`, and symlinks the CLI to `/opt/homebrew/bin/tailremote`.
+To replace a system-wide installation instead, run `./macos/install.sh --system` and `open /Applications/TailRemote.app`. Both install modes build from source and link `tailremote` in `/opt/homebrew/bin` if writable, otherwise `~/.local/bin`.
+
+With GitHub Actions enabled, **CI Checks** builds a versioned macOS ZIP on pushes to `main` that change the Mac host, viewer, shared dependencies or changelog. You can also run the workflow manually. The artifact is ad hoc signed, not notarized. Build locally to reuse your installed signing identity and avoid resetting macOS permissions.
 
 Settings are persisted in `~/Library/Application Support/TailRemote/settings.json`.
 
