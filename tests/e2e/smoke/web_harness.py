@@ -480,6 +480,15 @@ def run_swap_ctrl_cmd_check(
             or res.get("storedOff") != "0"
         ):
             raise RuntimeError(f"Cross-OS Swap Ctrl / Cmd E2E check failed: {res!r}")
+
+        status_state["platform"] = "macos"
+        status_state["displays"][0]["id"] = "keyboard-1"
+        cdp.evaluate("window.__swapInputOpen = false; document.getElementById('reconnect').click()", session_id)
+        wait_until(
+            lambda: cdp.evaluate("location.pathname === '/display/keyboard-1' && window.__swapInputOpen", session_id),
+            "Timed out loading Mac keyboard session",
+        )
+        check_mac_keyboard(cdp, session_id)
     finally:
         cdp.evaluate(
             """(() => {
@@ -491,6 +500,73 @@ def run_swap_ctrl_cmd_check(
             })()""",
             session_id,
         )
+
+
+def check_mac_keyboard(cdp: CDPClient, session_id: str) -> None:
+    cdp.evaluate(
+        """(async () => {
+          const stage = document.getElementById('stage');
+          const keyboard = document.getElementById('keyboardButton');
+          const panel = document.getElementById('panel');
+          const open = () => {
+            if (keyboard.hidden) throw Error('Missing Mac keyboard menu');
+            keyboard.click();
+            return panel.querySelectorAll('.segmented button');
+          };
+          const frames = window.__swapKeyFrames;
+          frames.length = 0;
+          const fire = (code, down, altKey = true) => stage.dispatchEvent(new KeyboardEvent(
+            down ? 'keydown' : 'keyup', {code, altKey, cancelable: true, bubbles: true}
+          ));
+          const tap = code => { fire(code, true); fire(code, false); };
+          const expect = (...wanted) => {
+            const actual = frames.splice(0).map(f => `${f.op === 5 ? '+' : '-'}${f.code}:${f.mods}`);
+            if (actual.join() !== wanted.join()) throw Error(`Expected ${wanted}; received ${actual}`);
+          };
+          const chord = (mod, bit, code) => expect(`+${mod}:${bit}`, `+${code}:${bit}`, `-${code}:${bit}`, `-${mod}:0`);
+          open();
+          panel.querySelectorAll('.panelActionBtn')[2].click();
+          chord('ControlLeft', 2, 'ArrowDown');
+          open()[1].click();
+          stage.focus();
+          fire('AltRight', true);
+          tap('Tab');
+          fire('ShiftLeft', true);
+          tap('Tab');
+          fire('ShiftLeft', false);
+          fire('AltRight', false, false);
+          expect('+MetaLeft:8', '+Tab:8', '-Tab:8', '+ShiftLeft:9', '+Tab:9', '-Tab:9', '-ShiftLeft:8', '-MetaLeft:0');
+          for (const code of ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'KeyQ', 'KeyW']) {
+            fire('AltRight', true);
+            tap(code);
+            fire('AltRight', false, false);
+            if (code.startsWith('Arrow')) chord('ControlLeft', 2, code);
+            else chord('MetaLeft', 8, code);
+          }
+          fire('AltRight', true);
+          tap('Tab');
+          stage.blur();
+          chord('MetaLeft', 8, 'Tab');
+          open()[2].click();
+          panel.close();
+          stage.focus();
+          fire('AltLeft', true);
+          tap('Tab');
+          fire('AltLeft', false, false);
+          chord('MetaLeft', 8, 'Tab');
+          tap('Escape');
+          expect('+Escape:0', '-Escape:0');
+          fire('Escape', true, false);
+          await new Promise(resolve => setTimeout(resolve, 2100));
+          fire('Escape', false, false);
+          fire('AltLeft', true);
+          tap('Tab');
+          fire('AltLeft', false, false);
+          chord('AltLeft', 4, 'Tab');
+          if (keyboard.hasAttribute('data-capture')) throw Error('Capture still active after Escape');
+        })()""",
+        session_id,
+    )
 
 
 def run_presentation_watchdog_check(cdp: CDPClient, session_id: str) -> None:

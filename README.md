@@ -76,6 +76,8 @@ Or, if you prefer the traditional way:
 2. **Enable HTTPS Certificates** in your [Tailscale Admin Console](https://login.tailscale.com/admin/dns) - or switch TailRemote to **LAN / VPN** mode for local networks, Headscale, NetBird, ZeroTier, or custom WireGuard.
 3. **Connect** by opening `https://<your-machine>.ts.net:7443` in any browser or scanning the QR code in TailRemote - no TailRemote viewer app needed (in Tailscale mode, your viewing device needs tailnet access; in LAN / VPN mode, open directly).
 
+**Mac shortcuts:** In a desktop browser connected to a Mac, open **Keyboard** to send a shortcut or enable **Keyboard capture**. Hold Right Option (Alt) and tap Tab repeatedly to switch remote apps; add Shift to go backward. Use the same modifier with Space for Spotlight, ↑ for Mission Control, ↓ for App Exposé, or ←/→ for Spaces. Choose Left Option instead if needed. Hold Esc for two seconds to turn capture off. The viewer’s Full screen button also requests browser keyboard lock during capture, but macOS can still keep system shortcuts local.
+
 > **Restrictive Tailscale grants / firewalls:** the web UI uses `tcp:7443`, while WebRTC media uses ephemeral peer-to-peer UDP (`udp:*`). Allow both from viewer to host so ICE does not stall at `checking`.
 
 <br />

@@ -31,6 +31,9 @@ function rowIconSvg(d) {
 }
 
 export function installPanels({
+  getCaptureModifier,
+  setCaptureModifier,
+  getLockStatus,
   panel,
   toolbar,
   zoom,
@@ -482,6 +485,42 @@ export function installPanels({
       maxBitrateMbps: mode.maxBitrateMbps,
     });
   }
+
+  let optionKey = 'AltRight';
+  $('keyboardButton').onclick = () => {
+    if (getHost()?.platform !== 'macos' || !openPanel(t('keyboard.title'), $('keyboardButton'), 'keyboard')) return;
+    const enabled = Boolean(getCaptureModifier());
+    segmentedField(content, t('keyboard.capture'), [['off', t('panel.off')], ['on', t('panel.on')]],
+      enabled ? 'on' : 'off', (value) => {
+        setCaptureModifier(value === 'on' ? optionKey : '');
+        closePanel();
+      });
+    segmentedField(content, t('keyboard.modifier'),
+      [['AltLeft', t('keyboard.left')], ['AltRight', t('keyboard.right')]], optionKey, (code) => {
+        optionKey = code;
+        if (getCaptureModifier()) setCaptureModifier(code);
+      });
+    const status = el('p', getLockStatus() ? t('keyboard.' + getLockStatus()) : '', 'sub');
+    status.id = 'keyboardLockStatus';
+    status.setAttribute('role', 'status');
+    content.append(el('p', t('keyboard.help'), 'sub'), status, el('p', t('keyboard.send'), 'readings'));
+    for (const [label, mod, code, hint] of [
+      ['switch', 'MetaLeft', 'Tab', '⌘ Tab'],
+      ['mission', 'ControlLeft', 'ArrowUp', '⌃ ↑'],
+      ['expose', 'ControlLeft', 'ArrowDown', '⌃ ↓'],
+      ['spotlight', 'MetaLeft', 'Space', '⌘ Space'],
+      ['previous', 'ControlLeft', 'ArrowLeft', '⌃ ←'],
+      ['next', 'ControlLeft', 'ArrowRight', '⌃ →'],
+    ]) {
+      const button = el('button', t('keyboard.' + label), 'panelActionBtn');
+      button.append(el('span', hint));
+      button.onclick = () => {
+        input.keyCombo(mod, code);
+        closePanel();
+      };
+      content.append(button);
+    }
+  };
 
   $('qualityButton').onclick = () => {
     if (!openPanel(t('toolbar.stream'), $('qualityButton'))) return;

@@ -9,7 +9,7 @@ export { canSwapCtrlCmd };
 const buttonBits = [1, 4, 2, 8, 16];
 const clamp = (n) => Math.max(0, Math.min(1, n));
 
-export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboard, send, cancelPending, mode, getHost, getSwapCtrlCmd, onBeforePaste, onRemoteClipboardAction, pasteTimeoutMs = 10000 }) {
+export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboard, send, cancelPending, mode, getHost, getSwapCtrlCmd, getCaptureModifier, onCaptureEnd, onBeforePaste, onRemoteClipboardAction, pasteTimeoutMs = 10000 }) {
   const rawTransmit = send;
   let wireButtons = 0;
   let flushPendingTapRef = null;
@@ -238,11 +238,23 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
     wireHeld.add(code);
     return true;
   }
+  let captureHeld = false;
+  let remoteMod = '';
+  let escapeTimer = null;
+  // Delay choosing Command or Control until the first non-modifier key.
+  // Keep it down across repeated Tab taps, even while Shift changes.
+  function changeRemoteMod(next) {
+    if (next === remoteMod) return;
+    const physicallyDown = (code) => held.has(mapWireCode(code));
+    if (remoteMod && !physicallyDown(remoteMod)) key('up', remoteMod);
+    remoteMod = next;
+    if (next && !physicallyDown(next)) key('down', next);
+  }
   function rawEventModifiers(event) {
     return (
       (event?.shiftKey ? 1 : 0) |
       (event?.ctrlKey ? 2 : 0) |
-      (event?.altKey ? 4 : 0) |
+      (event?.altKey && (!captureHeld || held.has('AltLeft') || held.has('AltRight')) ? 4 : 0) |
       (event?.metaKey ? 8 : 0) |
       (event?.getModifierState?.('CapsLock') ? 16 : 0)
     );
@@ -250,6 +262,7 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
   function modifiers(event) {
     let flags = rawEventModifiers(event);
     if (swapEnabled()) flags = swapModBits(flags);
+    if (remoteMod) flags |= modifierBits[remoteMod];
     for (const code of latched) flags |= modifierBits[code];
     return flags;
   }
@@ -517,6 +530,34 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
       }
       if (!code) return;
     }
+    const capture = getCaptureModifier?.();
+    if (capture && code === capture) {
+      event.preventDefault();
+      captureHeld = down;
+      if (!down) changeRemoteMod('');
+      return;
+    }
+    if (code === 'Escape' && event.repeat && !held.has(code)) {
+      event.preventDefault();
+      return;
+    }
+    if (capture && code === 'Escape') {
+      event.preventDefault();
+      if (down && !event.repeat) {
+        escapeTimer = setTimeout(() => {
+          releaseAll();
+          onCaptureEnd();
+        }, 2000);
+      } else if (!down && escapeTimer !== null) {
+        clearTimeout(escapeTimer);
+        escapeTimer = null;
+        keyTap('Escape');
+      }
+      return;
+    }
+    if (captureHeld && down && !modifierBits[code]) {
+      changeRemoteMod(code.startsWith('Arrow') ? 'ControlLeft' : 'MetaLeft');
+    }
     const rawMods = rawEventModifiers(event);
     const mods = swapEnabled() ? swapModBits(rawMods) : rawMods;
     if (down && getHost?.()?.platform === 'windows' &&
@@ -594,7 +635,7 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
       }
       if (latched.delete(code)) onModifiersChange?.();
     }
-    key(down ? 'down' : 'up', wireCode, mods, event.repeat);
+    if (wireCode !== remoteMod) key(down ? 'down' : 'up', wireCode, mods, event.repeat);
   }
   const connectionEl = document.getElementById?.('connection') || null;
   const panelEl = document.getElementById?.('panel') || null;
@@ -659,6 +700,10 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
   flushPendingTapRef = flushPendingTap;
 
   function releaseAll(emitWire = true) {
+    clearTimeout(escapeTimer);
+    escapeTimer = null;
+    captureHeld = false;
+    remoteMod = '';
     cancelPending?.();
     rawTransmit.cancelPending?.();
     cancelSoftKeyboard();
@@ -697,7 +742,11 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
     releaseAll();
     return transmit({ type: 'sas' });
   }
-  setReliableChannelCloseHandler(() => releaseAll(false));
+  function endSession(emitWire = true) {
+    releaseAll(emitWire);
+    onCaptureEnd?.();
+  }
+  setReliableChannelCloseHandler(() => endSession(false));
   // Release device state on deactivation.
   window.addEventListener('blur', () => releaseAll());
   stage.addEventListener('blur', () => {
@@ -712,6 +761,7 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
   });
   return {
     releaseAll,
+    endSession,
     sendSas,
     openSoftKeyboard,
     closeSoftKeyboard,

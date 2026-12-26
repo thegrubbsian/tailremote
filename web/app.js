@@ -150,6 +150,7 @@ function startViewer() {
 
   function refreshBadges() {
     if (!display || !prefs) return;
+    $('keyboardButton').hidden = touchViewer || host?.platform !== 'macos';
     const isWin = host?.platform === 'windows';
     const target = viewerMatchTarget(host?.platform);
     const curW = isWin ? (display.pixelWidth || display.width) : display.width;
@@ -223,18 +224,46 @@ function startViewer() {
     }
   };
 
-  // Hide the toolbar fullscreen toggle in macOS standalone --app= windows; keep it on Windows.
-  const isMacClient = /Mac/i.test(navigator.platform || navigator.userAgent) && !/iPhone|iPad|iPod/i.test(navigator.userAgent);
-  const isMacStandalone = () =>
-    isMacClient &&
-    window.matchMedia('(display-mode: standalone), (display-mode: minimal-ui), (display-mode: window-controls-overlay)').matches;
-  const isOsFullscreen = () =>
-    !document.fullscreenElement &&
-    (window.matchMedia('(display-mode: fullscreen)').matches ||
-      (window.innerWidth >= screen.width - 2 && window.innerHeight >= screen.availHeight - 2));
+  let captureModifier = '';
+  let lockGeneration = 0;
+  let lockStatus = '';
+  function showLockStatus(status) {
+    lockStatus = status;
+    const label = $('keyboardLockStatus');
+    if (label) label.textContent = status ? t('keyboard.' + status) : '';
+  }
+  async function syncKeyboardLock() {
+    const generation = ++lockGeneration;
+    const fullscreen = Boolean(document.fullscreenElement);
+    // Keep automatic fullscreen locking for viewers without the Mac capture panel.
+    const optIn = !touchViewer && host?.platform === 'macos';
+    if (!fullscreen || (optIn && !captureModifier)) {
+      navigator.keyboard?.unlock?.();
+      showLockStatus(captureModifier ? 'windowed' : '');
+      return;
+    }
+    if (!navigator.keyboard?.lock) {
+      showLockStatus('unsupported');
+      return;
+    }
+    showLockStatus('pending');
+    try {
+      await navigator.keyboard.lock();
+      if (generation === lockGeneration) showLockStatus('locked');
+    } catch {
+      if (generation === lockGeneration) showLockStatus('denied');
+    }
+  }
+  function setCaptureModifier(code) {
+    if (captureModifier === code) return;
+    captureModifier = code;
+    for (const id of ['keyboardButton', 'revealBar']) $(id).toggleAttribute('data-capture', Boolean(code));
+    if (!code && panel.dataset.kind === 'keyboard') panels.closePanel();
+    syncKeyboardLock();
+  }
   const syncFullscreenButton = () => {
     const active = Boolean(document.fullscreenElement);
-    const hideFull = !document.fullscreenEnabled || isMacStandalone() || (!active && isOsFullscreen());
+    const hideFull = !document.fullscreenEnabled && !active;
     setLabel('full', active ? t('toolbar.exitFullscreen') : t('toolbar.fullscreen'));
     $('full').dataset.fullscreen = String(active);
     $('full').hidden = hideFull;
@@ -245,11 +274,9 @@ function startViewer() {
     const active = Boolean(document.fullscreenElement);
     syncFullscreenButton();
     refreshBadges();
-    if (active) navigator.keyboard?.lock?.()?.catch?.(() => {});
-    else {
-      navigator.keyboard?.unlock?.();
-      input?.releaseAll?.();
-    }
+    if (!active) input?.releaseAll();
+    if (!active && captureModifier) setCaptureModifier('');
+    else syncKeyboardLock();
   });
   const onViewportChange = () => {
     syncFullscreenButton();
@@ -259,8 +286,12 @@ function startViewer() {
   screen?.orientation?.addEventListener?.('change', onViewportChange);
   syncFullscreenButton();
   $('full').onclick = async () => {
-    if (document.fullscreenElement) await document.exitFullscreen();
-    else if (!isMacStandalone() && !isOsFullscreen()) await $('viewer').requestFullscreen();
+    try {
+      if (document.fullscreenElement) await document.exitFullscreen();
+      else await $('viewer').requestFullscreen();
+    } catch {
+      transfer.showToast(t('keyboard.fullscreenFailed'));
+    }
     stage.focus({ preventScroll: true });
   };
 
@@ -604,10 +635,15 @@ function startViewer() {
     getSwapCtrlCmd,
     send: (data) => getCurrent()?.sendInput(data) ?? false,
     cancelPending: () => getCurrent()?.sendInput.cancelPending?.(),
+    getCaptureModifier: () => captureModifier,
+    onCaptureEnd: () => setCaptureModifier(''),
     onBeforePaste: transfer.syncClipboardBeforePaste,
     onRemoteClipboardAction: transfer.noteRemoteClipboardAction,
   });
   panels = installPanels({
+    getCaptureModifier: () => captureModifier,
+    setCaptureModifier,
+    getLockStatus: () => lockStatus,
     panel,
     toolbar,
     zoom,

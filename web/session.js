@@ -232,7 +232,7 @@ export function initSession({
       clearTimeout(pauseResumeTimer);
       pauseResumeTimer = null;
       pauseResumeAttempts = 0;
-      getInput().releaseAll();
+      getInput().endSession();
       getTransfer?.()?.resetSession?.();
     }
     session.pc.close();
