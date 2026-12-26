@@ -1,4 +1,5 @@
 import { setReliableChannelCloseHandler } from './input-sender.js';
+import { createModifierCapture } from './input-capture.js';
 import { canSwapCtrlCmd, createKeyCodeResolver, isAndroidTouchDevice, isClipboardShortcut, isMetaCode, modifierBits, swapCodes, swapModBits } from './input-soft-keyboard.js';
 import { installTouchInput } from './input-touch.js';
 import { extractClipboardData } from './transfer-clipboard.js';
@@ -239,23 +240,12 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
     wireHeld.add(code);
     return true;
   }
-  let captureHeld = false;
-  let remoteMod = '';
-  let escapeTimer = null;
-  // Delay choosing Command or Control until the first non-modifier key.
-  // Keep it down across repeated Tab taps, even while Shift changes.
-  function changeRemoteMod(next) {
-    if (next === remoteMod) return;
-    const physicallyDown = (code) => held.has(mapWireCode(code));
-    if (remoteMod && !physicallyDown(remoteMod)) key('up', remoteMod);
-    remoteMod = next;
-    if (next && !physicallyDown(next)) key('down', next);
-  }
+  const capture = createModifierCapture({ held, mapWireCode, key, keyTap, endCapture: endSession });
   function rawEventModifiers(event) {
     return (
       (event?.shiftKey ? 1 : 0) |
       (event?.ctrlKey ? 2 : 0) |
-      (event?.altKey && (!captureHeld || held.has('AltLeft') || held.has('AltRight')) ? 4 : 0) |
+      (event?.altKey ? 4 : 0) |
       (event?.metaKey ? 8 : 0) |
       (event?.getModifierState?.('CapsLock') ? 16 : 0)
     );
@@ -263,7 +253,7 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
   function modifiers(event) {
     let flags = rawEventModifiers(event);
     if (swapEnabled()) flags = swapModBits(flags);
-    if (remoteMod) flags |= modifierBits[remoteMod];
+    flags = capture.modifiers(flags, true);
     for (const code of latched) flags |= modifierBits[code];
     return flags;
   }
@@ -494,36 +484,12 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
       }
     });
     if (!code) return;
-    const capture = getCaptureModifier?.();
-    if (capture && code === capture) {
-      event.preventDefault();
-      captureHeld = down;
-      if (!down) changeRemoteMod('');
-      return;
-    }
-    if (code === 'Escape' && event.repeat && !held.has(code)) {
+    if (capture.handle(code, event, getCaptureModifier?.())) {
       event.preventDefault();
       return;
-    }
-    if (capture && code === 'Escape') {
-      event.preventDefault();
-      if (down && !event.repeat) {
-        escapeTimer = setTimeout(() => {
-          releaseAll();
-          onCaptureEnd();
-        }, 2000);
-      } else if (!down && escapeTimer !== null) {
-        clearTimeout(escapeTimer);
-        escapeTimer = null;
-        keyTap('Escape');
-      }
-      return;
-    }
-    if (captureHeld && down && !modifierBits[code]) {
-      changeRemoteMod(code.startsWith('Arrow') ? 'ControlLeft' : 'MetaLeft');
     }
     const rawMods = rawEventModifiers(event);
-    const mods = swapEnabled() ? swapModBits(rawMods) : rawMods;
+    const mods = capture.modifiers(swapEnabled() ? swapModBits(rawMods) : rawMods);
     if (down && getHost?.()?.platform === 'windows' &&
         (mods & 2) && (mods & 4) && !(mods & 8) &&
         (code === 'End' || code === 'Delete')) {
@@ -538,11 +504,17 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
         metaChordKeys.add(code);
       }
     }
-    const clipAction = down && !event.repeat ? isClipboardShortcut(code, rawMods) : null;
-    if (clipAction === 'paste' && onBeforePaste) {
-      const isNativePaste = isMacClient
+    const clipAction = down ? isClipboardShortcut(code, capture.active ? mods : rawMods) : null;
+    if (clipAction === 'paste' && capture.active && event.repeat) {
+      // A repeat queued during a failed sync must not paste stale contents.
+      event.preventDefault();
+      return;
+    }
+    if (clipAction === 'paste' && onBeforePaste && !event.repeat) {
+      // A remapped Option+V does not generate a browser paste event.
+      const isNativePaste = !capture.active && (isMacClient
         ? (event.metaKey && !event.ctrlKey && !event.shiftKey)
-        : (event.ctrlKey && !event.metaKey);
+        : (event.ctrlKey && !event.metaKey));
       held.add(code);
       clearPendingPaste();
       if (!isNativePaste) {
@@ -577,7 +549,7 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
       );
       return;
     }
-    if (clipAction === 'copy' && onRemoteClipboardAction) {
+    if (clipAction === 'copy' && !event.repeat && onRemoteClipboardAction) {
       enqueue(() => onRemoteClipboardAction());
     }
     event.preventDefault();
@@ -599,7 +571,8 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
       }
       if (latched.delete(code)) onModifiersChange?.();
     }
-    if (wireCode !== remoteMod) key(down ? 'down' : 'up', wireCode, mods, event.repeat);
+    if (wireCode !== capture.synthetic) key(down ? 'down' : 'up', wireCode, mods, event.repeat);
+    if (!down) capture.afterKeyUp(code);
   }
   const connectionEl = document.getElementById?.('connection') || null;
   const panelEl = document.getElementById?.('panel') || null;
@@ -674,10 +647,7 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
   flushPendingTapRef = flushPendingTap;
 
   function releaseAll(emitWire = true) {
-    clearTimeout(escapeTimer);
-    escapeTimer = null;
-    captureHeld = false;
-    remoteMod = '';
+    capture.reset();
     cancelPending?.();
     rawTransmit.cancelPending?.();
     cancelSoftKeyboard();

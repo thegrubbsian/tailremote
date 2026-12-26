@@ -31,7 +31,7 @@ if __package__:
     from .e2e.smoke.web_desktop_checks import run_desktop_and_orientation_checks
     from .e2e.smoke.web_session_checks import run_data_saver_offer_check, run_missing_webrtc_check, run_unavailable_storage_check
     from .e2e.smoke.web_trackpad_checks import run_trackpad_bottom_check
-    from .e2e.smoke.web_harness import MOCK_STATUS, Diagnostics, find_chrome, launch_chrome, run_presentation_watchdog_check, run_swap_ctrl_cmd_check
+    from .e2e.smoke.web_harness import MOCK_STATUS, Diagnostics, find_chrome, launch_chrome, run_mac_keyboard_check, run_presentation_watchdog_check, run_swap_ctrl_cmd_check
 else:
     from e2e.smoke.web_auth_checks import AuthSmokeHTTPHandler, run_auth_checks
     from e2e.smoke.cdp import CDPClient
@@ -40,7 +40,7 @@ else:
     from e2e.smoke.web_desktop_checks import run_desktop_and_orientation_checks
     from e2e.smoke.web_session_checks import run_data_saver_offer_check, run_missing_webrtc_check, run_unavailable_storage_check
     from e2e.smoke.web_trackpad_checks import run_trackpad_bottom_check
-    from e2e.smoke.web_harness import MOCK_STATUS, Diagnostics, find_chrome, launch_chrome, run_presentation_watchdog_check, run_swap_ctrl_cmd_check
+    from e2e.smoke.web_harness import MOCK_STATUS, Diagnostics, find_chrome, launch_chrome, run_mac_keyboard_check, run_presentation_watchdog_check, run_swap_ctrl_cmd_check
 
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -692,6 +692,7 @@ def main() -> int:
 
             # 6) Cross-OS Swap Ctrl / Cmd toggles and swaps ControlLeft <-> MetaLeft in binary DataChannel frames
             run_swap_ctrl_cmd_check(cdp, session_id, status_state, wait_until)
+            run_mac_keyboard_check(cdp, session_id, status_state, wait_until)
             run_ime_checks(cdp, session_id, status_state, wait_until)
 
             # 7) Real-browser rVFC + srcObject rebind recovery check

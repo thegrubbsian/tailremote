@@ -74,6 +74,11 @@ function startViewer() {
   let selectionGeneration = 0;
 
   const getHost = () => host;
+  function setHost(next) {
+    const changed = host?.platform !== next?.platform;
+    host = next;
+    if (changed && document.fullscreenElement) syncKeyboardLock();
+  }
   const getDisplay = () => display;
   const syncCursorBaked = () => {
     stage.classList.toggle('cursor-baked', !touchViewer && Boolean(display?.cursorBaked));
@@ -231,7 +236,7 @@ function startViewer() {
     const fullscreen = Boolean(document.fullscreenElement);
     // Keep automatic fullscreen locking for viewers without the Mac capture panel.
     const optIn = !touchViewer && host?.platform === 'macos';
-    if (!fullscreen || (optIn && !captureModifier)) {
+    if (!fullscreen || !host?.platform || (optIn && !captureModifier)) {
       navigator.keyboard?.unlock?.();
       showLockStatus(captureModifier ? 'windowed' : '');
       return;
@@ -250,10 +255,11 @@ function startViewer() {
   }
   function setCaptureModifier(code) {
     if (captureModifier === code) return;
+    const toggled = Boolean(captureModifier) !== Boolean(code);
     captureModifier = code;
     for (const id of ['keyboardButton', 'revealBar']) $(id).toggleAttribute('data-capture', Boolean(code));
     if (!code && panel.dataset.kind === 'keyboard') panels.closePanel();
-    syncKeyboardLock();
+    if (toggled) syncKeyboardLock();
   }
   const syncFullscreenButton = () => {
     const active = Boolean(document.fullscreenElement);
@@ -345,7 +351,7 @@ function startViewer() {
     try {
       const status = await api('/api/status');
       if (!isSelectionCurrent(generation)) return;
-      host = status;
+      setHost(status);
       if (overlay.completedUpdateVersion && status.update?.current !== overlay.completedUpdateVersion) {
         overlay.clearCompletedUpdateVersion();
       }
@@ -494,7 +500,7 @@ function startViewer() {
       try {
         const status = await api('/api/status');
         if (getCurrent() !== activeSession || !isSelectionCurrent(gen)) return;
-        host = status;
+        setHost(status);
         const next = display ? status.displays.find((d) => d.id === display.id) : null;
         if (next) {
           await selectDisplay(next, false, beginSelection(), false);
@@ -648,7 +654,7 @@ function startViewer() {
     input,
     getHost,
     setHost: (next) => {
-      host = next;
+      setHost(next);
       displaySwitcher?.refresh();
     },
     getDisplay,

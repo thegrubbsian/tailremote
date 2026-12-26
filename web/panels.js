@@ -1,4 +1,4 @@
-import { api } from './api.js';
+import { api, readStorage, writeStorage } from './api.js';
 import { displayModeControls, getDisplayModeVersion, resolveOfferMaxSize, viewerMatchTarget, windowsDisplayModes } from './display-mode.js';
 import { localizeError, onLanguageChange, t } from './i18n.js';
 import { el, formatNetworkPath, renderStreamPanel, segmentedField } from './panel-stream.js';
@@ -490,7 +490,8 @@ export function installPanels({
     });
   }
 
-  let optionKey = 'AltRight';
+  const optionPreference = 'tailremote.captureModifier';
+  let optionKey = readStorage('localStorage', optionPreference) === 'AltLeft' ? 'AltLeft' : 'AltRight';
   $('keyboardButton').onclick = () => {
     if (getHost()?.platform !== 'macos' || !openPanel(t('keyboard.title'), $('keyboardButton'), 'keyboard')) return;
     const enabled = Boolean(getCaptureModifier());
@@ -502,6 +503,7 @@ export function installPanels({
     segmentedField(content, t('keyboard.modifier'),
       [['AltLeft', t('keyboard.left')], ['AltRight', t('keyboard.right')]], optionKey, (code) => {
         optionKey = code;
+        writeStorage('localStorage', optionPreference, optionKey);
         if (getCaptureModifier()) setCaptureModifier(code);
       });
     const status = el('p', getLockStatus() ? t('keyboard.' + getLockStatus()) : '', 'sub');

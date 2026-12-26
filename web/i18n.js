@@ -119,7 +119,7 @@ const EN_DICT = {
   "keyboard.modifier": "Remote modifier",
   "keyboard.right": "Right ⌥ / Alt",
   "keyboard.left": "Left ⌥ / Alt",
-  "keyboard.help": "Hold the modifier for ⌘ shortcuts, or use it with arrows for ⌃. Hold Esc for 2 seconds to release capture.",
+  "keyboard.help": "Hold the modifier for ⌘ shortcuts and clicks, or use it with arrows for ⌃. Hold Esc alone for 2 seconds to release capture.",
   "keyboard.windowed": "Use the viewer’s Full screen button to request browser keyboard lock.",
   "keyboard.pending": "Requesting browser keyboard lock…",
   "keyboard.locked": "Browser lock granted. macOS may still reserve shortcuts.",

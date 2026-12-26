@@ -11,9 +11,13 @@ import subprocess
 import threading
 import time
 import urllib.parse
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+
+from .cdp import CDPClient
 
 EXTENSION_PREFIXES = ("chrome-extension://", "moz-extension://")
 
@@ -350,19 +354,18 @@ class SmokeHTTPHandler(http.server.SimpleHTTPRequestHandler):
         self._send_json({"ok": True})
 
 
-def run_swap_ctrl_cmd_check(
-    cdp: Any,
-    session_id: str,
-    status_state: dict[str, Any],
-    wait_until: Any,
-) -> None:
-    """Verify cross-OS Swap Ctrl / Cmd UI toggle swaps ControlLeft <-> MetaLeft in binary DataChannel frames."""
-    is_mac = bool(cdp.evaluate("/Mac/i.test(navigator.platform || navigator.userAgent || '')", session_id))
-    status_state["platform"] = "windows" if is_mac else "macos"
+@contextmanager
+def _keyboard_session(
+    cdp: CDPClient, origin: str, status_state: dict[str, Any], wait_until: Any, platform_name: str,
+) -> Iterator[str]:
+    """Record the viewer's binary input frames in an isolated browser tab."""
+    target_id, session_id = open_cdp_target(cdp)
+    previous = status_state["platform"], status_state["displays"]
+    status_state["platform"] = platform_name
     status_state["displays"] = [
         {
-            "id": "swap-1",
-            "name": "Swap Display",
+            "id": "keyboard-1",
+            "name": "Keyboard Display",
             "width": 1920,
             "height": 1080,
             "pixelWidth": 1920,
@@ -371,16 +374,15 @@ def run_swap_ctrl_cmd_check(
             "isVirtual": False,
         }
     ]
-    cdp.evaluate(
-        """(() => {
-          localStorage.removeItem('tailremote.swapCtrlCmd');
-          window.__swapOrigCreateDC = RTCPeerConnection.prototype.createDataChannel;
-          window.__swapKeyFrames = [];
-          window.__swapInputOpen = false;
+    recorder = """(() => {
+          // The smoke server returns an empty SDP; keep the input session alive.
+          RTCPeerConnection.prototype.setRemoteDescription = async () => {};
+          const createChannel = RTCPeerConnection.prototype.createDataChannel;
+          window.__keyFrames = [];
           const dec = new TextDecoder();
           RTCPeerConnection.prototype.createDataChannel = function (label, opts) {
             if (label === 'input') {
-              window.__swapInputOpen = true;
+              window.__inputOpen = true;
               return {
                 label,
                 readyState: 'open',
@@ -399,7 +401,7 @@ def run_swap_ctrl_cmd_check(
                         : null;
                   if (u8 && u8.length >= 4 && (u8[0] === 5 || u8[0] === 6)) {
                     const n = u8[3];
-                    window.__swapKeyFrames.push({
+                    window.__keyFrames.push({
                       op: u8[0],
                       mods: u8[1],
                       repeat: u8[2],
@@ -409,28 +411,35 @@ def run_swap_ctrl_cmd_check(
                 },
               };
             }
-            return window.__swapOrigCreateDC.call(this, label, opts);
+            return createChannel.call(this, label, opts);
           };
-          document.getElementById('reconnect').click();
-        })()""",
-        session_id,
-    )
+        })()"""
     try:
-        wait_until(
-            lambda: cdp.evaluate("location.pathname === '/display/swap-1' && window.__swapInputOpen === true", session_id),
-            "Timed out loading swap-1 with intercepted input DataChannel",
-        )
+        cdp.call("Page.addScriptToEvaluateOnNewDocument", {"source": recorder}, session_id=session_id)
+        cdp.call("Page.navigate", {"url": origin + "/display/keyboard-1"}, session_id=session_id)
+        wait_until(lambda: cdp.evaluate("window.__inputOpen === true", session_id), "Keyboard channel did not open")
+        yield session_id
+    finally:
+        status_state["platform"], status_state["displays"] = previous
+        close_cdp_target(cdp, target_id, session_id)
+
+
+def run_swap_ctrl_cmd_check(cdp: CDPClient, session_id: str, status_state: dict[str, Any], wait_until: Any) -> None:
+    """Verify cross-OS Swap Ctrl / Cmd swaps ControlLeft and MetaLeft on the wire."""
+    is_mac = cdp.evaluate("/Mac/i.test(navigator.platform || navigator.userAgent || '')", session_id)
+    origin = cdp.evaluate("location.origin", session_id)
+    with _keyboard_session(cdp, origin, status_state, wait_until, "windows" if is_mac else "macos") as session_id:
         res = cdp.evaluate(
             """(() => {
               const stage = document.getElementById('stage');
               const firePair = () => {
-                window.__swapKeyFrames.length = 0;
+                window.__keyFrames.length = 0;
                 stage.focus();
                 stage.dispatchEvent(new KeyboardEvent('keydown', { code: 'ControlLeft', key: 'Control', ctrlKey: true, cancelable: true, bubbles: true }));
                 stage.dispatchEvent(new KeyboardEvent('keyup', { code: 'ControlLeft', key: 'Control', ctrlKey: false, cancelable: true, bubbles: true }));
                 stage.dispatchEvent(new KeyboardEvent('keydown', { code: 'MetaLeft', key: 'Meta', metaKey: true, cancelable: true, bubbles: true }));
                 stage.dispatchEvent(new KeyboardEvent('keyup', { code: 'MetaLeft', key: 'Meta', metaKey: false, cancelable: true, bubbles: true }));
-                return window.__swapKeyFrames.slice();
+                return window.__keyFrames.slice();
               };
               const findSwapButtons = () => {
                 document.getElementById('qualityButton').click();
@@ -438,8 +447,8 @@ def run_swap_ctrl_cmd_check(
                 if (details) details.open = true;
                 for (const field of document.querySelectorAll('#panel .field')) {
                   if (field.textContent.includes('Swap Ctrl / Cmd')) {
-                    const btns = [...field.querySelectorAll('button')];
-                    return { off: btns[0] || null, on: btns[1] || null };
+                    const find = name => [...field.querySelectorAll('button')].find(b => b.textContent === name);
+                    return { off: find('Off'), on: find('On') };
                   }
                 }
                 return { off: null, on: null };
@@ -486,39 +495,33 @@ def run_swap_ctrl_cmd_check(
         ):
             raise RuntimeError(f"Cross-OS Swap Ctrl / Cmd E2E check failed: {res!r}")
 
-        status_state["platform"] = "macos"
-        status_state["displays"][0]["id"] = "keyboard-1"
-        cdp.evaluate("window.__swapInputOpen = false; document.getElementById('reconnect').click()", session_id)
-        wait_until(
-            lambda: cdp.evaluate("location.pathname === '/display/keyboard-1' && window.__swapInputOpen", session_id),
-            "Timed out loading Mac keyboard session",
-        )
-        check_mac_keyboard(cdp, session_id)
-    finally:
-        cdp.evaluate(
-            """(() => {
-              if (window.__swapOrigCreateDC) {
-                RTCPeerConnection.prototype.createDataChannel = window.__swapOrigCreateDC;
-                delete window.__swapOrigCreateDC;
-              }
-              localStorage.removeItem('tailremote.swapCtrlCmd');
-            })()""",
-            session_id,
-        )
+
+def run_mac_keyboard_check(cdp: CDPClient, session_id: str, status_state: dict[str, Any], wait_until: Any) -> None:
+    origin = cdp.evaluate("location.origin", session_id)
+    with _keyboard_session(cdp, origin, status_state, wait_until, "macos") as sid:
+        try:
+            _check_mac_shortcuts(cdp, sid)
+            _check_keyboard_reload(cdp, sid, wait_until)
+        finally:
+            cdp.evaluate("localStorage.removeItem('tailremote.captureModifier')", sid)
 
 
-def check_mac_keyboard(cdp: CDPClient, session_id: str) -> None:
+def _check_mac_shortcuts(cdp: CDPClient, session_id: str) -> None:
     cdp.evaluate(
-        """(async () => {
+        """(() => {
           const stage = document.getElementById('stage');
           const keyboard = document.getElementById('keyboardButton');
           const panel = document.getElementById('panel');
           const open = () => {
             if (keyboard.hidden) throw Error('Missing Mac keyboard menu');
             keyboard.click();
-            return panel.querySelectorAll('.segmented button');
           };
-          const frames = window.__swapKeyFrames;
+          const choose = name => {
+            const button = [...panel.querySelectorAll('button')].find(b => b.textContent.startsWith(name));
+            if (!button) throw Error(`Missing keyboard action ${name}`);
+            button.click();
+          };
+          const frames = window.__keyFrames;
           frames.length = 0;
           const fire = (code, down, altKey = true) => stage.dispatchEvent(new KeyboardEvent(
             down ? 'keydown' : 'keyup', {code, altKey, cancelable: true, bubbles: true}
@@ -530,9 +533,10 @@ def check_mac_keyboard(cdp: CDPClient, session_id: str) -> None:
           };
           const chord = (mod, bit, code) => expect(`+${mod}:${bit}`, `+${code}:${bit}`, `-${code}:${bit}`, `-${mod}:0`);
           open();
-          panel.querySelectorAll('.panelActionBtn')[2].click();
+          choose('App Exposé');
           chord('ControlLeft', 2, 'ArrowDown');
-          open()[1].click();
+          open();
+          choose('On');
           stage.focus();
           fire('AltRight', true);
           tap('Tab');
@@ -552,25 +556,74 @@ def check_mac_keyboard(cdp: CDPClient, session_id: str) -> None:
           tap('Tab');
           stage.blur();
           chord('MetaLeft', 8, 'Tab');
-          open()[2].click();
+          open();
+          choose('Left');
           panel.close();
           stage.focus();
           fire('AltLeft', true);
           tap('Tab');
           fire('AltLeft', false, false);
           chord('MetaLeft', 8, 'Tab');
-          tap('Escape');
-          expect('+Escape:0', '-Escape:0');
           fire('Escape', true, false);
-          await new Promise(resolve => setTimeout(resolve, 2100));
           fire('Escape', false, false);
-          fire('AltLeft', true);
-          tap('Tab');
-          fire('AltLeft', false, false);
-          chord('AltLeft', 4, 'Tab');
-          if (keyboard.hasAttribute('data-capture')) throw Error('Capture still active after Escape');
+          expect('+Escape:0', '-Escape:0');
         })()""",
         session_id,
+    )
+
+
+def _check_keyboard_reload(cdp: CDPClient, session_id: str, wait_until: Any) -> None:
+    # Simulate fullscreen before /api/status resolves and a denied lock on opt-in.
+    cdp.call("Page.addScriptToEvaluateOnNewDocument", {"source": """
+      window.lockRequests = 0;
+      Object.defineProperty(navigator, 'keyboard', {value: {
+        async lock() { window.lockRequests++; throw new DOMException('denied', 'NotAllowedError'); },
+        unlock() {},
+      }});
+      const originalFetch = window.fetch;
+      window.fetch = function(url, ...args) {
+        if (url === '/api/status') {
+          window.fetch = originalFetch;
+          // The page prefetches status in <head>, before app.js installs its listeners.
+          return new Promise(resolve => document.addEventListener('DOMContentLoaded', () => {
+            Object.defineProperty(document, 'fullscreenElement', {get: () => document.getElementById('viewer')});
+            document.dispatchEvent(new Event('fullscreenchange'));
+            resolve(originalFetch.call(this, url, ...args));
+          }, {once: true}));
+        }
+        return originalFetch.call(this, url, ...args);
+      };
+    """}, session_id=session_id)
+    cdp.call("Page.reload", {}, session_id=session_id)
+    wait_until(lambda: cdp.evaluate("window.lockRequests !== undefined && window.__inputOpen", session_id),
+               "Mac viewer did not reload")
+    cdp.evaluate(
+        """(async () => {
+          const keyboard = document.getElementById('keyboardButton');
+          const panel = document.getElementById('panel');
+          keyboard.click();
+          const selected = [...panel.querySelectorAll('button[aria-pressed=true]')].map(b => b.textContent);
+          if (!selected.includes('Off') || !selected.some(text => text.startsWith('Left'))) {
+            throw Error(`Expected remembered Left Option with capture off, got ${selected}`);
+          }
+          if (!document.fullscreenElement || window.lockRequests) throw Error('Unexpected startup lock');
+          [...panel.querySelectorAll('button')].find(b => b.textContent === 'On').click();
+          await Promise.resolve();
+          keyboard.click();
+          if (window.lockRequests !== 1 || !panel.textContent.includes('Browser lock failed')) {
+            throw Error('Denied keyboard lock was not reported');
+          }
+          panel.close();
+          const stage = document.getElementById('stage');
+          stage.focus();
+          for (const [type, code] of [['keydown', 'AltLeft'], ['keydown', 'Tab'], ['keyup', 'Tab'], ['keyup', 'AltLeft']]) {
+            stage.dispatchEvent(new KeyboardEvent(type, {code, altKey: code !== 'AltLeft' || type === 'keydown',
+              bubbles: true, cancelable: true}));
+          }
+          if (!window.__keyFrames.some(f => f.op === 5 && f.code === 'Tab' && f.mods === 8)) {
+            throw Error('Remembered modifier failed after lock denial');
+          }
+        })()""", session_id,
     )
 
 

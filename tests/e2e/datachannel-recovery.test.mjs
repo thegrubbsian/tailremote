@@ -177,12 +177,17 @@ test('real DataChannel loss recovers input while RTP stays connected', { timeout
       const before = await cdp.evaluate(`(() => {
         const peer = window.peers.at(-1);
         window.closedPeer = peer;
+        const keyboard = document.getElementById('keyboardButton');
+        keyboard.click();
+        [...document.querySelectorAll('#panel button')].find(b => b.textContent === 'On').click();
+        if (!keyboard.hasAttribute('data-capture')) throw Error('Capture did not activate');
         const frames = document.getElementById('screen').getVideoPlaybackQuality().totalVideoFrames;
         peer.channels.input.close();
         return { offers: window.peers.length, frames };
       })()`);
       await cdp.wait(`window.closedPeer.channels.input.readyState === 'closed'`);
       assert.equal(await cdp.evaluate(`window.closedPeer.pc.connectionState`), 'connected');
+      await cdp.wait(`!document.getElementById('keyboardButton').hasAttribute('data-capture')`, 2000);
       const frames = await cdp.wait(`(() => {
         const frames = document.getElementById('screen').getVideoPlaybackQuality().totalVideoFrames;
         return window.peers.length === ${before.offers} && frames > ${before.frames} ? frames : false;
