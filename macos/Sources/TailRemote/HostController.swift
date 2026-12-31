@@ -267,7 +267,7 @@ final class HostController {
             case ("GET", "/api/status"):
                 AppUpdater.shared.checkIfStale()
                 let system = await PlatformStatusCache.shared.snapshot()
-                let sessions = await media.sessionSummaries()
+                let sessions = await media.sessionSummaries(displayKey: displays.stableID)
                 var payload = buildStatusPayload(req, sessions: sessions, system: system)
                 if req.local && req.query["remoteUnlock"] == "1" {
                     payload["remoteUnlock"] = await Task.detached(priority: .utility) {

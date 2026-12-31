@@ -63,6 +63,7 @@ export function installPanels({
   refreshHud,
   onDataSaverDisabled,
   subscribeRtcStats,
+  copyQuality,
   getLatestRtcStats,
   scheduleHide,
   clearHideTimer,
@@ -358,7 +359,7 @@ export function installPanels({
       if (hostData.platform === 'windows') {
         disposeModes = windowsDisplayModes(modeHost, getDisplay(), modeChanged, () => getCurrent()?.id);
       } else {
-        disposeModes = displayModeControls(modeHost, getDisplay().id, modeChanged, hostData);
+        disposeModes = displayModeControls(modeHost, getDisplay().id, modeChanged, hostData, () => getCurrent()?.id);
       }
     };
     syncOpenDisplayPanel = (updated) => {
@@ -555,6 +556,7 @@ export function installPanels({
       setDataSaver,
       refreshHud,
       subscribeRtcStats,
+      copyQuality,
       getLatestRtcStats,
       closePanel,
     });
